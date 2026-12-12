@@ -10,12 +10,18 @@ TG_TOKEN = os.environ["TG_TOKEN"]
 TG_CHAT = os.environ["TG_CHAT"]
 MAX_PRICE = int(os.environ.get("MAX_PRICE", "450"))   # EUR, dus-intors
 TEST = os.environ.get("TEST_MODE") == "true"          # in test nu se salveaza nimic
+EVENT = os.environ.get("EVENT", "")                   # schedule / workflow_dispatch
+
+# La rulare manuala (sau test) trimite MEREU lista completa, chiar daca nu e nimic sub plafon.
+SHOW_ALL = TEST or EVENT == "workflow_dispatch"
+# La rulare automata: False = mesaj doar cand apare un pret nou sub plafon;
+#                     True  = mesaj la fiecare rulare (cu cele mai ieftine variante)
+SCHEDULED_SUMMARY = False
 
 ORIGIN = "CPH"                                        # adauga si BLL/AAL daca vrei (mai multe cereri)
 MIN_NIGHTS, MAX_NIGHTS = 10, 60                       # durata sejurului
 YEAR = 2027
 
-# destinatii (coduri de oras/aeroport Aviasales) pe tara
 DEST = {
     "Vietnam": ["SGN", "HAN", "DAD"],
     "Thailanda": ["BKK", "HKT", "CNX"],
@@ -41,6 +47,7 @@ def nights(t):
 
 
 def best_for(dest):
+    """Cel mai ieftin dus-intors catre dest in 2027 (fara plafon de pret)."""
     best = None
     for m in range(1, 13):
         r = requests.get(
@@ -64,10 +71,8 @@ def best_for(dest):
             n = nights(t)
             if n is None or not (MIN_NIGHTS <= n <= MAX_NIGHTS):
                 continue
-            if t["price"] > MAX_PRICE:
-                continue
             if best is None or t["price"] < best["price"]:
-                best = dict(t, dest=dest, nights=n)
+                best = dict(t, nights=n)
         time.sleep(0.3)
     return best
 
@@ -75,43 +80,82 @@ def best_for(dest):
 def notify(text):
     requests.post(
         f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
-        data={"chat_id": TG_CHAT, "text": text},
+        data={"chat_id": TG_CHAT, "text": text, "disable_web_page_preview": "true"},
         timeout=30,
     )
 
 
+def line(d, o):
+    ok = "✅" if o["price"] <= MAX_PRICE else "▫️"
+    stops = ""
+    if o.get("transfers") is not None and o.get("return_transfers") is not None:
+        stops = f" | escale {o['transfers']}+{o['return_transfers']}"
+    return (
+        f"{ok} {d}: {o['price']:.0f} € | {o['nights']} nopti{stops} | "
+        f"{o['departure_at'][:10]} → {o['return_at'][:10]}\n"
+        f"   https://www.aviasales.com{o['link']}"
+    )
+
+
+def build_message(rows, header):
+    out = [header]
+    current = None
+    for country, d, o in sorted(rows, key=lambda x: (x[0], x[2]["price"])):
+        if country != current:
+            out.append(f"\n{country}")
+            current = country
+        out.append(line(d, o))
+    out.append("\n✅ = sub plafon | preturi din cache, verifica pe link")
+    return "\n".join(out)
+
+
+# 1) strange cel mai ieftin zbor pe fiecare destinatie
+found = []  # (tara, cod_destinatie, oferta)
 for country, dests in DEST.items():
-    best = None
     for d in dests:
         try:
             o = best_for(d)
         except Exception as e:
             print(f"[{country}/{d}] eroare: {e}")
             continue
-        if o and (best is None or o["price"] < best["price"]):
-            best = o
+        if o:
+            print(f"[{country}/{d}] {o['price']} EUR")
+            found.append((country, d, o))
+        else:
+            print(f"[{country}/{d}] nimic in cache")
 
-    if not best:
-        print(f"[{country}] nimic sub {MAX_PRICE} EUR")
-        continue
+# 2) ce e nou sub plafon fata de ultima alerta
+new_cheap = []
+for country, d, o in found:
+    if o["price"] <= MAX_PRICE:
+        last = db.execute("select price from a where c=?", (d,)).fetchone()
+        if last is None or o["price"] < last[0] * 0.97:
+            new_cheap.append((country, d, o))
 
-    price = best["price"]
-    print(f"[{country}] cel mai ieftin: {price} EUR ({best['dest']})")
+under = [x for x in found if x[2]["price"] <= MAX_PRICE]
+cheapest = min(found, key=lambda x: x[2]["price"]) if found else None
 
-    last = db.execute("select price from a where c=?", (country,)).fetchone()
-    is_new_low = last is None or price < last[0] * 0.97
+# 3) un singur mesaj
+if SHOW_ALL or SCHEDULED_SUMMARY:
+    if not found:
+        notify(f"❌ Nu am gasit niciun zbor in cache din {ORIGIN} pentru {YEAR} "
+               f"(nici peste {MAX_PRICE} €).")
+    else:
+        if under:
+            header = f"✈️ Am gasit {len(under)} destinatii sub {MAX_PRICE} € (din {ORIGIN}, {YEAR})"
+        else:
+            header = (f"❌ Nu am gasit niciun zbor sub {MAX_PRICE} €.\n"
+                      f"Cele mai ieftine variante din {ORIGIN} ({YEAR}):")
+        header += f"\nCel mai ieftin: {cheapest[2]['price']:.0f} € → {cheapest[1]}"
+        notify(build_message(found, header))
+elif new_cheap:
+    notify(build_message(new_cheap, f"🔔 Pret nou sub {MAX_PRICE} € (din {ORIGIN}, {YEAR})"))
 
-    if TEST or is_new_low:
-        notify(
-            f"✈️ {ORIGIN} → {best['dest']} ({country})\n"
-            f"{price:.0f} € dus-intors, {best['nights']} nopti\n"
-            f"Plecare: {best['departure_at'][:10]}  Intoarcere: {best['return_at'][:10]}\n"
-            f"https://www.aviasales.com{best['link']}\n"
-            f"(pret din cache, verifica pe link)"
-        )
-
-    if not TEST:
-        db.execute("insert into p values(?,?,?)", (int(time.time()), country, price))
-        if is_new_low:
-            db.execute("insert or replace into a values(?,?)", (country, price))
-        db.commit()
+# 4) salveaza istoricul
+if not TEST:
+    now = int(time.time())
+    for country, d, o in found:
+        db.execute("insert into p values(?,?,?)", (now, d, o["price"]))
+    for country, d, o in new_cheap:
+        db.execute("insert or replace into a values(?,?)", (d, o["price"]))
+    db.commit()
