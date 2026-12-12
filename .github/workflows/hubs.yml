@@ -1,0 +1,39 @@
+name: hubs-alert
+
+on:
+  schedule:
+    - cron: "30 7 * * *"      # o data pe zi
+  workflow_dispatch:
+    inputs:
+      max_price:
+        description: "Plafon total in EUR"
+        default: "450"
+      test:
+        description: "Mod test"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install requests
+
+      - name: Ruleaza cautarea cu escale
+        run: python hubs_alert.py
+        env:
+          TP_TOKEN: ${{ secrets.TP_TOKEN }}
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CHAT: ${{ secrets.TG_CHAT }}
+          MAX_PRICE: ${{ github.event.inputs.max_price || '450' }}
+          TEST_MODE: ${{ github.event.inputs.test || 'false' }}
