@@ -18,6 +18,8 @@ SHOW_ALL = TEST or EVENT == "workflow_dispatch"
 #                     True  = mesaj la fiecare rulare (cu cele mai ieftine variante)
 SCHEDULED_SUMMARY = False
 
+print(f"Mod: EVENT={EVENT!r}, TEST={TEST}, SHOW_ALL={SHOW_ALL}, plafon={MAX_PRICE}")
+
 ORIGIN = "CPH"                                        # adauga si BLL/AAL daca vrei (mai multe cereri)
 MIN_NIGHTS, MAX_NIGHTS = 10, 60                       # durata sejurului
 YEAR = 2027
@@ -78,11 +80,16 @@ def best_for(dest):
 
 
 def notify(text):
-    requests.post(
+    r = requests.post(
         f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
         data={"chat_id": TG_CHAT, "text": text, "disable_web_page_preview": "true"},
         timeout=30,
     )
+    if r.ok:
+        print("Telegram: mesaj trimis")
+    else:
+        print(f"Telegram: EROARE {r.status_code}: {r.text}")
+        raise SystemExit(1)
 
 
 def line(d, o):
@@ -150,6 +157,9 @@ if SHOW_ALL or SCHEDULED_SUMMARY:
         notify(build_message(found, header))
 elif new_cheap:
     notify(build_message(new_cheap, f"🔔 Pret nou sub {MAX_PRICE} € (din {ORIGIN}, {YEAR})"))
+
+if not (SHOW_ALL or SCHEDULED_SUMMARY or new_cheap):
+    print("Niciun mesaj trimis: rulare automata si nu exista pret nou sub plafon")
 
 # 4) salveaza istoricul
 if not TEST:
