@@ -1,4 +1,6 @@
+import html
 import os
+import re
 import sqlite3
 import time
 from datetime import date
@@ -79,10 +81,15 @@ def best_for(dest):
     return best
 
 
-def notify(text):
+def _send(text):
     r = requests.post(
         f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
-        data={"chat_id": TG_CHAT, "text": text, "disable_web_page_preview": "true"},
+        data={
+            "chat_id": TG_CHAT,
+            "text": text,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": "true",
+        },
         timeout=30,
     )
     if r.ok:
@@ -92,15 +99,37 @@ def notify(text):
         raise SystemExit(1)
 
 
+def visible_len(t):
+    """Telegram numara doar textul vizibil (fara tagurile HTML si fara adresele din href)."""
+    return len(html.unescape(re.sub(r"<[^>]+>", "", t)))
+
+
+def notify(text):
+    """Un singur mesaj; daca depaseste limita Telegram (4096) se imparte pe blocuri."""
+    if visible_len(text) <= 3800:
+        _send(text)
+        return
+    chunk = ""
+    for block in text.split("\n\n"):
+        if chunk and visible_len(chunk) + visible_len(block) + 2 > 3800:
+            _send(chunk)
+            chunk = block
+        else:
+            chunk = f"{chunk}\n\n{block}" if chunk else block
+    if chunk:
+        _send(chunk)
+
+
 def line(d, o):
     ok = "✅" if o["price"] <= MAX_PRICE else "▫️"
     stops = ""
     if o.get("transfers") is not None and o.get("return_transfers") is not None:
         stops = f" | escale {o['transfers']}+{o['return_transfers']}"
+    url = html.escape(f"https://www.aviasales.com{o['link']}", quote=True)
     return (
-        f"{ok} {d}: {o['price']:.0f} € | {o['nights']} nopti{stops} | "
-        f"{o['departure_at'][:10]} → {o['return_at'][:10]}\n"
-        f"   https://www.aviasales.com{o['link']}"
+        f"{ok} <b>{d}</b>: {o['price']:.0f} € | {o['nights']} nopti{stops} | "
+        f"{o['departure_at'][:10]} → {o['return_at'][:10]} "
+        f'<a href="{url}">link</a>'
     )
 
 
@@ -109,7 +138,7 @@ def build_message(rows, header):
     current = None
     for country, d, o in sorted(rows, key=lambda x: (x[0], x[2]["price"])):
         if country != current:
-            out.append(f"\n{country}")
+            out.append(f"\n<b>{country}</b>")
             current = country
         out.append(line(d, o))
     out.append("\n✅ = sub plafon | preturi din cache, verifica pe link")
