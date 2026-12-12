@@ -31,7 +31,7 @@ jobs:
       - name: Ruleaza scriptul
         run: python flight_alert.py
         env:
-          KIWI_KEY: ${{ secrets.KIWI_KEY }}
+          TP_TOKEN: ${{ secrets.TP_TOKEN }}
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
           TG_CHAT: ${{ secrets.TG_CHAT }}
           MAX_PRICE: ${{ github.event.inputs.max_price || '450' }}
