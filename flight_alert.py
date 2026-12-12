@@ -10,7 +10,7 @@ TG_TOKEN = os.environ["TG_TOKEN"]
 TG_CHAT = os.environ["TG_CHAT"]
 MAX_PRICE = int(os.environ.get("MAX_PRICE", "450"))   # EUR, dus-intors
 TEST = os.environ.get("TEST_MODE") == "true"          # in test nu se salveaza nimic
-EVENT = os.environ.get("EVENT", "")                   # schedule / workflow_dispatch
+EVENT = os.environ.get("GITHUB_EVENT_NAME", "")      # setat automat de GitHub: schedule / workflow_dispatch
 
 # La rulare manuala (sau test) trimite MEREU lista completa, chiar daca nu e nimic sub plafon.
 SHOW_ALL = TEST or EVENT == "workflow_dispatch"
