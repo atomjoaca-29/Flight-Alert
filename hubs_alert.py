@@ -24,7 +24,7 @@ ORIGIN = "CPH"
 YEAR = 2027
 MIN_NIGHTS, MAX_NIGHTS = 10, 60          # sedere in Asia
 GAP_MIN, GAP_MAX = 1, 3                  # zile de sedere in hub intre zboruri
-TOP_N = 8                                # cate variante apar in mesaj
+TOP_N = 6                                # cate variante apar in mesaj (6 = incape intr-un singur mesaj)
 
 HUBS = {"IST": "Istanbul", "DOH": "Doha", "DXB": "Dubai"}
 DESTS = {
@@ -80,8 +80,15 @@ def one_way(o, d):
     return best
 
 
+def short_url(o, d, dt, cached_link):
+    """Link scurt de cautare Aviasales: ORIGINE + ZZLL + DESTINATIE + 1 adult (cautare live)."""
+    if dt.month == 12 and dt.day >= 12:      # DDMM ar fi inteles ca anul acesta; folosim linkul lung
+        return SITE + cached_link
+    return f"{SITE}/search/{o}{dt.day:02d}{dt.month:02d}{d}1"
+
+
 def leg(o, d, dt, pl):
-    return {"from": o, "to": d, "date": dt, "price": pl[0], "url": SITE + pl[1]}
+    return {"from": o, "to": d, "date": dt, "price": pl[0], "url": short_url(o, d, dt, pl[1])}
 
 
 def best_combo(hub, dst):
@@ -152,13 +159,20 @@ def visible_len(t):
     return len(html.unescape(re.sub(r"<[^>]+>", "", t)))
 
 
+MAX_SRC = 3500   # limita si pentru lungimea cu tot cu linkuri (Telegram: ENTITIES_TOO_LONG)
+
+
+def too_big(t):
+    return visible_len(t) > 3800 or len(t) > MAX_SRC
+
+
 def notify(text):
-    if visible_len(text) <= 3800:
+    if not too_big(text):
         _send(text)
         return
     chunk = ""
     for block in text.split("\n\n"):
-        if chunk and visible_len(chunk) + visible_len(block) + 2 > 3800:
+        if chunk and too_big(f"{chunk}\n\n{block}"):
             _send(chunk)
             chunk = block
         else:
